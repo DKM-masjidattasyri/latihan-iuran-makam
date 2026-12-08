@@ -306,22 +306,38 @@ tfoot td{font-weight:700;border-top:2px solid var(--ink)}
   }
 
   // Saran nomor berikutnya di satu blok. daftar = semua nomor makam yang sudah ada (string).
+  //  - Putaran pertama: nomor tanpa huruf (blok baru, mis. N: 1267, 1268, ...).
+  //  - Setelah itu: nomor + huruf blok (Blok C: 192C, 193C, ...). Blok H langsung pakai huruf (722H...).
   function saran(rentang, daftar, blok) {
     var b = cariBlok(rentang, blok);
     if (!b) return null;
     var X = b.blok, pakai = {};
-    daftar.forEach(function (nomor) { var u = uraiNomor(nomor); if (u) pakai[kunci(u.n, u.huruf)] = true; });
-    var maks = 0;
-    for (var n = b.dari; n <= b.sampai; n++) if (pakai[kunci(n, X)]) maks = n;
-    var hasil = { blok: X, dari: b.dari, sampai: b.sampai, berikut: null, penuh: false, terlewat: [], polos_kosong: [], terisi_huruf: 0 };
+    daftar.forEach(function (nomor) { var u = uraiNomor(nomor); if (u) pakai[kunci(u.n, u.huruf)] = nomor; });
+    var milikPolos = function (n) { var m = pemilikPolos(rentang, n); return m && m.blok === X; };
+    var maksHuruf = 0, maksPolos = 0, adaPolosMilik = false, n;
     for (n = b.dari; n <= b.sampai; n++) {
-      if (pakai[kunci(n, X)]) hasil.terisi_huruf++;
-      else if (n < maks && hasil.terlewat.length < 30) hasil.terlewat.push(n + X);
-      var milik = pemilikPolos(rentang, n);
-      if (!pakai[kunci(n, '')] && milik && milik.blok === X && hasil.polos_kosong.length < 30) hasil.polos_kosong.push(String(n));
+      if (pakai[kunci(n, X)]) maksHuruf = n;
+      if (milikPolos(n)) { adaPolosMilik = true; if (pakai[kunci(n, '')]) maksPolos = n; }
     }
-    var lanjut = maks ? maks + 1 : b.dari;
-    if (lanjut > b.sampai) hasil.penuh = true; else hasil.berikut = lanjut + X;
+    // Pakai huruf bila putaran huruf sudah dimulai, semua nomor polos sudah habis, atau blok tak punya nomor polos (H: 722-727 milik G).
+    var polosHabis = true;
+    for (n = b.dari; n <= b.sampai; n++) if (milikPolos(n) && !pakai[kunci(n, '')] && n > maksPolos) { polosHabis = false; break; }
+    var pakaiHuruf = maksHuruf > 0 || !adaPolosMilik || polosHabis;
+    var hasil = { blok: X, dari: b.dari, sampai: b.sampai, berikut: null, penuh: false, terlewat: [], polos_kosong: [], terakhir: null, putaran: pakaiHuruf ? 'huruf' : 'polos' };
+    if (pakaiHuruf) {
+      for (n = b.dari; n <= b.sampai; n++) {
+        if (!pakai[kunci(n, X)] && n < maksHuruf && hasil.terlewat.length < 30) hasil.terlewat.push(n + X);
+        if (milikPolos(n) && !pakai[kunci(n, '')] && hasil.polos_kosong.length < 30) hasil.polos_kosong.push(String(n));
+      }
+      if (maksHuruf) hasil.terakhir = pakai[kunci(maksHuruf, X)];
+      else if (maksPolos) hasil.terakhir = pakai[kunci(maksPolos, '')];
+      var lanjut = maksHuruf ? maksHuruf + 1 : b.dari;
+      if (lanjut > b.sampai) hasil.penuh = true; else hasil.berikut = lanjut + X;
+    } else {
+      for (n = b.dari; n < maksPolos; n++) if (milikPolos(n) && !pakai[kunci(n, '')] && hasil.terlewat.length < 30) hasil.terlewat.push(String(n));
+      if (maksPolos) hasil.terakhir = pakai[kunci(maksPolos, '')];
+      for (n = maksPolos ? maksPolos + 1 : b.dari; n <= b.sampai; n++) if (milikPolos(n) && !pakai[kunci(n, '')]) { hasil.berikut = String(n); break; }
+    }
     return hasil;
   }
 
@@ -345,7 +361,16 @@ tfoot td{font-weight:700;border-top:2px solid var(--ink)}
     return out;
   }
 
-  return { BAWAAN: BAWAAN, uraiRentang: uraiRentang, teksRentang: teksRentang, uraiNomor: uraiNomor, cariBlok: cariBlok, tebakBlok: tebakBlok, saran: saran, periksa: periksa };
+  // Usulan blok baru setelah blok terakhir: huruf berikutnya (I dilewati) dan nomor awal = nomor akhir terbesar + 1
+  function blokBerikut(rentang) {
+    var ada = {}, maks = 0, akhir = '';
+    rentang.forEach(function (b) { ada[b.blok] = true; maks = Math.max(maks, b.sampai); if (b.blok.length === 1 && b.blok > akhir) akhir = b.blok; });
+    var h = akhir ? akhir.charCodeAt(0) + 1 : 65;
+    while (h <= 90 && (String.fromCharCode(h) === 'I' || ada[String.fromCharCode(h)])) h++;
+    return { blok: h <= 90 ? String.fromCharCode(h) : '', dari: maks + 1 };
+  }
+
+  return { BAWAAN: BAWAAN, blokBerikut: blokBerikut, uraiRentang: uraiRentang, teksRentang: teksRentang, uraiNomor: uraiNomor, cariBlok: cariBlok, tebakBlok: tebakBlok, saran: saran, periksa: periksa };
 });
 </script>
 <script>
@@ -570,6 +595,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--ink)}
       var r = BlokMakam.uraiRentang(b.blok_rentang);
       if (r.salah.length) fail(400, 'Rentang blok tidak bisa dibaca: "' + r.salah[0] + '". Tulis per baris, contoh: A: 1-142');
       if (!r.rentang.length) fail(400, 'Rentang blok kosong');
+      if (r.rentang.some(function (x) { return x.blok === 'I'; })) fail(400, 'Blok I sengaja ditiadakan (mirip angka 1). Gunakan huruf lain.');
       s.blok_rentang = BlokMakam.teksRentang(r.rentang);
     }
     ['nama_lokasi', 'alamat_lokasi', 'qris_nama'].forEach(function (k) { if (b[k] != null) s[k] = String(b[k]).trim(); });
@@ -614,6 +640,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--ink)}
     }
     var blok = String(c.query.blok || '').toUpperCase();
     hasil.saran = blok ? BlokMakam.saran(R, D.makam.map(function (m) { return m.nomor; }), blok) : null;
+    if (hasil.saran && hasil.saran.terakhir) { var tm = D.makam.filter(function (m) { return m.nomor === hasil.saran.terakhir; }).pop(); hasil.saran.terakhir_makam = tm ? { nomor: tm.nomor, nama: tm.nama } : null; }
     return hasil;
   });
   rute('GET', '/api/makam/nomor/:nomor', 'login', function (c) {
@@ -1239,7 +1266,30 @@ async function exportMakam(){
 const RENTANG=()=>BlokMakam.uraiRentang(S.blok_rentang||BlokMakam.BAWAAN).rentang;
 function opsiBlok(cur){
   const r=RENTANG(),c=String(cur||'').toUpperCase();
-  return `<option value="">- pilih blok -</option>${r.map(b=>`<option value="${b.blok}" ${b.blok===c?'selected':''}>Blok ${b.blok} (${b.dari}–${b.sampai})</option>`).join('')}${c&&!r.some(b=>b.blok===c)?`<option value="${esc(c)}" selected>Blok ${esc(c)} (tidak ada di rentang)</option>`:''}`;
+  return `<option value="">- pilih blok -</option>${r.map(b=>`<option value="${b.blok}" ${b.blok===c?'selected':''}>Blok ${b.blok} (${b.dari}–${b.sampai})</option>`).join('')}${c&&!r.some(b=>b.blok===c)?`<option value="${esc(c)}" selected>Blok ${esc(c)} (tidak ada di rentang)</option>`:''}<option value="+">＋ Tambah blok baru…</option>`;
+}
+// Tambah blok baru langsung dari form tambah makam (mis. N setelah M), disimpan ke Pengaturan > Rentang nomor blok
+function formBlokBaru(f){
+  const u=BlokMakam.blokBerikut(RENTANG()),box=$('#blokBaru');
+  box.innerHTML=`<div class="card" style="margin:8px 0 0;background:#F7F8F5"><b>Tambah blok baru</b>
+    <div class="row" style="margin-top:8px"><div><label>Huruf blok</label><input id="bbHuruf" value="${u.blok}" maxlength="2" style="text-transform:uppercase"></div>
+    <div><label>Nomor awal</label><input id="bbDari" type="number" value="${u.dari}"></div>
+    <div><label>Nomor akhir</label><input id="bbSampai" type="number" placeholder="mis. ${u.dari+59}"></div></div>
+    <div class="hint">Isi sesuai ketetapan pengurus. Blok I dilewati karena mirip angka 1.</div>
+    <p style="margin:8px 0 0;display:flex;gap:8px"><button type="button" class="btn pri" id="bbSimpan">Simpan blok</button><button type="button" class="btn ghost" id="bbBatal">Batal</button></p></div>`;
+  $('#bbSampai').focus();
+  $('#bbBatal').onclick=()=>{box.innerHTML='';f.blok.innerHTML=opsiBlok('');f.blok.dispatchEvent(new Event('change'))};
+  $('#bbSimpan').onclick=async()=>{
+    const h=$('#bbHuruf').value.trim().toUpperCase(),a=+$('#bbDari').value,b=+$('#bbSampai').value;
+    if(!/^[A-Z]{1,2}$/.test(h))return toast('Huruf blok tidak valid');
+    if(h==='I')return toast('Blok I sengaja ditiadakan. Gunakan huruf lain.');
+    if(BlokMakam.cariBlok(RENTANG(),h))return toast('Blok '+h+' sudah ada');
+    if(!a||!b||b<a)return toast('Isi nomor awal dan nomor akhir dengan benar');
+    try{
+      S=await api('/api/settings',{method:'PUT',body:{blok_rentang:(S.blok_rentang||BlokMakam.BAWAAN)+`\n${h}: ${a}-${b}`}});INFO.settings=S;
+      box.innerHTML='';f.blok.innerHTML=opsiBlok(h);toast(`Blok ${h} (${a}–${b}) ditambahkan`);f.blok.dispatchEvent(new Event('change'));
+    }catch(e){toast(e.message)}
+  };
 }
 async function pasangSaranNomor(f,baru){
   let nomorOtomatis=false,t;
@@ -1247,13 +1297,15 @@ async function pasangSaranNomor(f,baru){
   const tampil=(d)=>{
     const box=$('#saranNomor'),sr=d.saran;
     if(box){
-      let h=d.terakhir?`<div class="muted" style="font-size:12px;margin-bottom:6px">Terakhir ditambahkan: <b>${esc(d.terakhir.nomor)}</b> (Blok ${esc(d.terakhir.blok||'-')}, ${esc(d.terakhir.nama)})</div>`:'';
-      if(!f.blok.value)h+='Pilih blok dulu, nomor berikutnya akan terisi otomatis.';
+      let h='';
+      if(!f.blok.value||f.blok.value==='+')h+='Pilih blok dulu, nomor berikutnya akan terisi otomatis.';
       else if(!sr)h+=`Blok ${esc(f.blok.value)} tidak ada di daftar rentang blok. Isi nomor secara manual.`;
       else{
-        h+=`Blok <b>${sr.blok}</b> · nomor ${sr.dari}–${sr.sampai}. `;
+        h+=`Blok <b>${sr.blok}</b> · nomor ${sr.dari}–${sr.sampai}.<br>`;
+        const tm=sr.terakhir_makam;
+        h+=tm?`Nomor terakhir di blok ini: <b>${esc(tm.nomor)}</b> (${esc(tm.nama)}).<br>`:'Belum ada makam di blok ini.<br>';
         h+=sr.penuh?`<div class="alert warn" style="margin:6px 0 0">Nomor ${sr.dari}${sr.blok} sampai ${sr.sampai}${sr.blok} sudah terpakai semua. Tentukan nomor secara manual.</div>`
-          :`Nomor berikutnya: <b style="font-size:16px">${esc(sr.berikut)}</b>${nomorOtomatis&&f.nomor.value===sr.berikut?' — sudah diisi.':' '+chip(sr.berikut)}`;
+          :sr.berikut?`Nomor berikutnya: <b style="font-size:16px">${esc(sr.berikut)}</b>${nomorOtomatis&&f.nomor.value===sr.berikut?' — siap diisi.':' '+chip(sr.berikut)}`:'Tidak ada nomor kosong. Tentukan nomor secara manual.';
         if(sr.terlewat.length)h+=`<div style="margin-top:6px;font-size:13px">Terlewat (belum terpakai): ${sr.terlewat.slice(0,10).map(chip).join('')}</div>`;
         if(sr.polos_kosong.length)h+=`<div style="margin-top:6px;font-size:13px">Nomor tanpa huruf yang masih kosong: ${sr.polos_kosong.slice(0,10).map(chip).join('')}</div>`;
       }
@@ -1272,6 +1324,8 @@ async function pasangSaranNomor(f,baru){
     if(!f.blok.value){const tb=BlokMakam.tebakBlok(RENTANG(),f.nomor.value);if(tb)f.blok.value=tb}
     periksa()},350)});
   f.blok.addEventListener('change',async()=>{
+    if(f.blok.value==='+')return formBlokBaru(f);
+    $('#blokBaru')&&($('#blokBaru').innerHTML='');
     if(!baru)return periksa();
     const d=await api('/api/makam/saran-nomor?blok='+encodeURIComponent(f.blok.value)).catch(()=>null);
     if(d&&d.saran&&d.saran.berikut&&(nomorOtomatis||!f.nomor.value)){f.nomor.value=d.saran.berikut;nomorOtomatis=true}
@@ -1293,7 +1347,7 @@ async function formMakam(id,nomorBaru){
   openModal(`${mhead(id?'Ubah data makam':'Tambah data makam')}
   ${id?'':'<div id="saranNomor" class="alert ok" style="margin-top:0">Memeriksa nomor terakhir…</div>'}
   <form id="fMakam"><div class="formgrid">
-    <div><label>Blok *</label><select name="blok" required>${opsiBlok(m.blok)}</select></div>
+    <div><label>Blok *</label><select name="blok" required>${opsiBlok(m.blok)}</select><div id="blokBaru"></div></div>
     <div><label>Nomor makam *</label><input name="nomor" value="${esc(m.nomor)}" required autocomplete="off" style="text-transform:uppercase;font-weight:700"><div class="hint" id="hintNomor">Contoh: 226C (Blok C), 734H (Blok H)</div></div>
     <div><label>Status iuran *</label><select name="status_warga">${opt('koang','Warga Koang Jaya — '+rp(S.tarif_koang)+'/th',m.status_warga)}${opt('luar','Warga luar Koang — '+rp(S.tarif_luar)+'/th',m.status_warga)}${opt('gratis','Digratiskan — Rp 0',m.status_warga)}</select></div>
     <div><label>Nama almarhum/almarhumah *</label><input name="nama" value="${esc(m.nama)}" required><div class="hint">Makam tak dikenali: tulis NN</div></div>
@@ -1336,6 +1390,7 @@ async function formMakam(id,nomorBaru){
     e.preventDefault();
     try{
       const body=formData(f);
+      if(body.blok==='+'){toast('Simpan blok baru dulu, atau pilih blok lain');return}
       let r=await api(id?'/api/makam/'+id:'/api/makam',{method:id?'PUT':'POST',body});
       if(r.perlu_konfirmasi){
         if(!confirm('Nomor tidak sesuai aturan blok:\n\n• '+r.peringatan.join('\n• ')+'\n\nTetap simpan dengan nomor ini?'))return;
@@ -1513,7 +1568,7 @@ VIEWS.pengaturan=()=>{
   <div class="card"><h2>Rentang nomor blok</h2><form id="fBlok">
     <textarea name="blok_rentang" rows="12" style="font-family:ui-monospace,Menlo,monospace">${esc(S.blok_rentang||BlokMakam.BAWAAN)}</textarea>
     <div class="hint">Satu blok per baris, contoh <b>A: 1-142</b>. Makam baru di blok yang sudah penuh diberi huruf blok di belakang nomor (Blok C → 226C). Blok I sengaja tidak ada. Tambahkan baris baru bila pengurus membuka blok baru.</div>
-    <p><button class="btn pri">Simpan rentang blok</button></p></form></div>
+    <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri">Simpan rentang blok</button><button type="button" class="btn ghost" id="tambahBlok">＋ Tambah blok berikutnya</button></p></form></div>
 
   <div class="card"><h2>QRIS rekening masjid</h2>
     <div class="row"><div><label>Nama pemilik QRIS</label><input id="qNama" value="${esc(S.qris_nama||'')}"></div><div><label>Gambar QRIS (foto/screenshot yang jelas)</label><input type="file" id="qFile" accept="image/png,image/jpeg,image/webp"></div></div>
@@ -1536,6 +1591,11 @@ VIEWS.pengaturan=()=>{
   <div class="card"><h2>Cadangan data</h2><p class="muted" style="font-size:13px">Salinan lengkap (file .json) untuk memulihkan data bila diperlukan. Neon juga menyimpan riwayat database secara otomatis.</p><a class="btn" href="/api/backup">${ic('download')} Unduh backup data</a></div>`;
   const simpan=async body=>{S=await api('/api/settings',{method:'PUT',body});INFO.settings=S;toast('Pengaturan tersimpan')};
   $('#fSet').onsubmit=async e=>{e.preventDefault();try{await simpan(formData(e.target));boot()}catch(err){toast(err.message)}};
+  $('#tambahBlok').onclick=()=>{
+    const t=$('#fBlok').blok_rentang,u=BlokMakam.blokBerikut(BlokMakam.uraiRentang(t.value).rentang);
+    t.value=t.value.replace(/\s+$/,'')+`\n${u.blok}: ${u.dari}-`;t.focus();t.setSelectionRange(t.value.length,t.value.length);
+    toast('Ketik nomor akhir Blok '+u.blok+', lalu Simpan rentang blok');
+  };
   $('#fBlok').onsubmit=async e=>{e.preventDefault();try{await simpan(formData(e.target));VIEWS.pengaturan()}catch(err){toast(err.message)}};
   $('#fMail').onsubmit=async e=>{e.preventDefault();try{await simpan(formData(e.target));VIEWS.pengaturan()}catch(err){toast(err.message)}};
   $('#tesBtn').onclick=async()=>{const b=$('#tesBtn');b.disabled=true;b.textContent='Mengirim…';try{await api('/api/email/tes',{method:'POST',body:{tujuan:$('#tesTo').value.trim()}});toast('Email uji terkirim. Cek kotak masuk/spam.',4000)}catch(err){alert(err.message)}b.disabled=false;b.textContent='Kirim email uji'};
