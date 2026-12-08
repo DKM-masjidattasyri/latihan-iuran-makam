@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- HALAMAN LATIHAN Iuran Makam Masjid At Tasyri. Dibuat otomatis oleh latihan/buat.js pada 2026-12-06.
+<!-- HALAMAN LATIHAN Iuran Makam Masjid At Tasyri. Dibuat otomatis oleh latihan/buat.js pada 2026-12-08.
      Semua data di halaman ini FIKTIF dan tersimpan di browser masing-masing. Tidak tersambung ke aplikasi utama. -->
 
 <html lang="id">
@@ -202,6 +202,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--ink)}
   <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
   <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a4 4 0 0 0-3-3.9"/></symbol>
+  <symbol id="i-wa" viewBox="0 0 24 24"><path d="M3.5 20.5 5 16a8.5 8.5 0 1 1 3.2 3.2z"/><path d="M9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.6-2-1-1 .9a5 5 0 0 1-2.3-2.3l.9-1-1-2z"/></symbol>
   <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5 5-5M12 4v12"/></symbol>
   <symbol id="i-print" viewBox="0 0 24 24"><path d="M17 17h2a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h2"/><path d="M17 9V5a2 2 0 0 0-2-2H9a2 2 0 0 0-2 2v4"/><rect x="7" y="13" width="10" height="8" rx="2"/></symbol>
@@ -578,6 +579,13 @@ tfoot td{font-weight:700;border-top:2px solid var(--ink)}
   });
   rute('GET', '/api/kwitansi/:no', 'login', function (c) { return kwitansi(decodeURIComponent(c.params.no)); });
   rute('POST', '/api/kwitansi/:no/email', 'login', function () { fail(400, 'Email tidak tersedia di halaman latihan'); });
+  rute('POST', '/api/kwitansi/:no/wa', 'login', function (c) {
+    var k = kwitansi(decodeURIComponent(c.params.no)), m = makamById(k.makam.id);
+    var n = String(c.body.telp || '').replace(/[^0-9+]/g, '').replace(/^\+/, ''); if (n[0] === '0') n = '62' + n.slice(1); else if (n[0] === '8') n = '62' + n;
+    if (!/^62\d{8,13}$/.test(n)) fail(400, 'Nomor WhatsApp tidak valid. Contoh: 0812 3456 7890');
+    if (!m.telp) m.telp = '0' + n.slice(2);
+    return { ok: true, wa: n };
+  });
 
   rute('GET', '/api/tunggakan', 'login', function (c) {
     var jenis = c.query.jenis || 'tunggakan', rows = [];
@@ -980,6 +988,7 @@ function showBukti(k){
     </div>
   </div>
   <div class="kwbtn noprint">
+    <button class="btn" id="kwWa">${ic('wa')} WhatsApp</button>
     ${S.email_siap?`<button class="btn" id="kwEmail">${ic('mail')} Email</button>`:''}
     <button class="btn" id="kwSimpan">${ic('download')} Simpan</button>
     <button class="btn desk" onclick="printModal()">${ic('print')} Cetak</button>
@@ -992,7 +1001,33 @@ function showBukti(k){
     const f=$('#fEmail');f.email.focus();
     f.onsubmit=async e=>{e.preventDefault();try{const r=await api(`/api/kwitansi/${encodeURIComponent(k.no_kwitansi)}/email`,{method:'POST',body:{email:f.email.value.trim()}});$('#kwExtra').innerHTML='<div class="alert ok">'+(r.terkirim?'Bukti sudah terkirim ke ':'Bukti masuk antrean dan akan dikirim otomatis ke ')+esc(f.email.value)+'.</div>'}catch(err){toast(err.message)}};
   };
+  $('#kwWa').onclick=()=>formWa(k);
   $('#kwSimpan').onclick=()=>simpanGambar(k);
+}
+// Kirim bukti lewat WhatsApp: aplikasi WhatsApp di HP petugas terbuka dengan pesan siap kirim;
+// petugas sendiri yang menekan Kirim (bukan kiriman otomatis/massal).
+function normWa(v){let n=String(v||'').replace(/[^0-9+]/g,'').replace(/^\+/,'');if(n.startsWith('0'))n='62'+n.slice(1);else if(n.startsWith('8'))n='62'+n;return /^62\d{8,13}$/.test(n)?n:null}
+function pesanWa(k){
+  const m=k.makam,lunas=m.status_warga==='gratis'?'':m.belum.length?`Sisa iuran yang belum dibayar: ${rp(m.total_belum)}.`:`Iuran sudah lunas s.d. ${Math.max(m.tahun_aktif,m.lunas_sampai||0)}.`;
+  return [S.mode_latihan?'*LATIHAN – TIDAK SAH*\n':null,
+    `Assalamu'alaikum. Terima kasih, pembayaran iuran makam berikut sudah kami terima:`,'',
+    `No. kwitansi: *${k.no_kwitansi}*`,`Nomor makam: *${m.nomor}*`,`Almarhum/ah: ${m.nama+binBinti(m)}`,
+    `Untuk iuran: ${rentangTahun(k.tahun)}`,`Jumlah: *${rp(k.total)}* (${k.metode==='qris'?'QRIS':'Cash'})`,`Tanggal: ${tglID(k.tanggal)}`,lunas?'\n'+lunas:null,
+    k.tautan?`\nBukti pembayaran:\n${location.origin+k.tautan}`:null,`\nJazakumullahu khairan.\n${k.settings.nama_lokasi}`].filter(x=>x!==null).join('\n');
+}
+function formWa(k){
+  const m=k.makam;
+  $('#kwExtra').innerHTML=`<div class="card" style="margin:12px 0 0"><form id="fWa"><label>Nomor WhatsApp pembayar</label><input name="telp" value="${esc(m.telp||'')}" placeholder="0812 3456 7890" required inputmode="tel" autocomplete="off">
+    <p style="margin:10px 0 0"><button class="btn pri block">${ic('wa')} Buka WhatsApp</button></p>
+    <div class="hint">WhatsApp di HP ini akan terbuka dengan pesan bukti yang sudah terisi, lalu tekan <b>Kirim</b> di WhatsApp.${m.telp?'':' Nomor ini juga disimpan ke data makam.'}</div></form></div>`;
+  const f=$('#fWa');if(!m.telp)f.telp.focus();
+  f.onsubmit=e=>{e.preventDefault();
+    const wa=normWa(f.telp.value);if(!wa){toast('Nomor WhatsApp tidak valid. Contoh: 0812 3456 7890');return}
+    // Buka WhatsApp langsung (masih dalam ketukan tombol, agar tidak diblokir browser), simpan nomor di belakang layar.
+    const w=window.open('https://wa.me/'+wa+'?text='+encodeURIComponent(pesanWa(k)),'_blank');
+    if(!w)location.href='https://wa.me/'+wa+'?text='+encodeURIComponent(pesanWa(k));
+    api(`/api/kwitansi/${encodeURIComponent(k.no_kwitansi)}/wa`,{method:'POST',body:{telp:f.telp.value}}).then(()=>{if(!m.telp)m.telp='0'+wa.slice(2)}).catch(()=>{});
+  };
 }
 function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src})}
 async function simpanGambar(k){
