@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- HALAMAN LATIHAN Iuran Makam Masjid At Tasyri. Dibuat otomatis oleh latihan/buat.js pada 2026-12-08.
+<!-- HALAMAN LATIHAN Iuran Makam Masjid At Tasyri. Dibuat otomatis oleh latihan/buat.js pada 2026-12-09.
      Semua data di halaman ini FIKTIF dan tersimpan di browser masing-masing. Tidak tersambung ke aplikasi utama. -->
 
 <html lang="id">
@@ -194,6 +194,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--ink)}
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"/></symbol>
   <symbol id="i-cash" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9v.01M18 15v.01"/></symbol>
   <symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h3v-3"/></symbol>
+ <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 11h6M19 8v6"/></symbol>
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M12 8v4l2 2"/><path d="M3.05 11a9 9 0 1 1 .5 4M3 4v5h5"/></symbol>
   <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-3-2-2 2-2-2-2 2-2-2-3 2"/><path d="M9 7h6M9 11h6M13 15h2"/></symbol>
@@ -681,18 +682,39 @@ tfoot td{font-weight:700;border-top:2px solid var(--ink)}
     D.makam = D.makam.filter(function (m) { return m.id !== id; }); return { ok: true };
   });
 
-  rute('POST', '/api/bayar', 'login', function (c) {
-    var b = c.body, m = makamById(+b.makam_id); if (!m) fail(404, 'Data makam tidak ditemukan');
-    var tahun = Array.from(new Set((b.tahun || []).map(Number))).sort(function (x, y) { return x - y; });
-    if (!tahun.length) fail(400, 'Pilih minimal satu tahun yang dibayar');
+  function infoBayar(b) {
     if (b.metode !== 'cash' && b.metode !== 'qris') fail(400, 'Pilih metode pembayaran: Cash atau QRIS');
+    return { metode: b.metode, penyetor: b.penyetor ? String(b.penyetor).trim() : null, catatan: b.catatan || null, tgl: today(), jam: nowTime() };
+  }
+  // Periksa dulu (tanpa menyimpan), lalu catat: agar pembayaran banyak makam tersimpan semua atau tidak sama sekali.
+  function siapkan(m, tahunMasuk) {
+    var tahun = Array.from(new Set((tahunMasuk || []).map(Number))).sort(function (x, y) { return x - y; });
+    if (!tahun.length) fail(400, 'Pilih minimal satu tahun yang dibayar untuk makam ' + m.nomor);
     if (m.status_warga === 'gratis') fail(400, 'Iuran makam ' + m.nomor + ' digratiskan, tidak perlu membayar');
     var ps = paidSet(m.id), ta = S().tahun_aktif;
-    tahun.forEach(function (y) { if (!Number.isInteger(y) || y < m.mulai_iuran || y > ta + MAKS_DI_MUKA) fail(400, 'Tahun ' + y + ' di luar masa iuran makam ini'); if (ps.has(y)) fail(409, 'Iuran tahun ' + y + ' untuk makam ' + m.nomor + ' sudah dibayar'); });
-    var pref = 'LTH' + ta + '-', seq = D.bayar.filter(function (p) { return p.no_kwitansi.indexOf(pref) === 0; }).reduce(function (a, p) { return Math.max(a, +p.no_kwitansi.split('-')[1]); }, 0) + 1;
-    var no = pref + String(seq).padStart(5, '0'), tgl = today(), jam = nowTime(), tarif = tarifOf(m);
-    tahun.forEach(function (y) { D.bayar.push({ id: ++D.seq.bayar, makam_id: m.id, tahun: y, jumlah: tarif, operator_id: c.user.id, tanggal: tgl, jam: jam, no_kwitansi: no, penyetor: b.penyetor ? String(b.penyetor).trim() : null, catatan: b.catatan || null, metode: b.metode }); });
-    return kwitansi(no);
+    tahun.forEach(function (y) { if (!Number.isInteger(y) || y < m.mulai_iuran || y > ta + MAKS_DI_MUKA) fail(400, 'Tahun ' + y + ' di luar masa iuran makam ' + m.nomor); if (ps.has(y)) fail(409, 'Iuran tahun ' + y + ' untuk makam ' + m.nomor + ' sudah dibayar'); });
+    return tahun;
+  }
+  function catat(c, m, tahun, info) {
+    var ta = S().tahun_aktif, pref = 'LTH' + ta + '-', seq = D.bayar.filter(function (p) { return p.no_kwitansi.indexOf(pref) === 0; }).reduce(function (a, p) { return Math.max(a, +p.no_kwitansi.split('-')[1]); }, 0) + 1;
+    var no = pref + String(seq).padStart(5, '0'), tarif = tarifOf(m);
+    tahun.forEach(function (y) { D.bayar.push({ id: ++D.seq.bayar, makam_id: m.id, tahun: y, jumlah: tarif, operator_id: c.user.id, tanggal: info.tgl, jam: info.jam, no_kwitansi: no, penyetor: info.penyetor, catatan: info.catatan, metode: info.metode }); });
+    return no;
+  }
+  rute('POST', '/api/bayar', 'login', function (c) {
+    var m = makamById(+c.body.makam_id); if (!m) fail(404, 'Data makam tidak ditemukan');
+    var info = infoBayar(c.body), tahun = siapkan(m, c.body.tahun);
+    return kwitansi(catat(c, m, tahun, info));
+  });
+  rute('POST', '/api/bayar/banyak', 'login', function (c) {
+    var items = Array.isArray(c.body.items) ? c.body.items : [];
+    if (!items.length) fail(400, 'Daftar makam yang dibayar masih kosong');
+    var ids = items.map(function (x) { return +x.makam_id; });
+    if (new Set(ids).size !== ids.length) fail(400, 'Ada makam yang masuk daftar dua kali');
+    var info = infoBayar(c.body);
+    var siap = items.map(function (x) { var m = makamById(+x.makam_id); if (!m) fail(404, 'Data makam tidak ditemukan'); return { m: m, tahun: siapkan(m, x.tahun) }; });
+    var kw = siap.map(function (x) { return kwitansi(catat(c, x.m, x.tahun, info)); });
+    return { kwitansi: kw, total: kw.reduce(function (a, k) { return a + k.total; }, 0), metode: info.metode };
   });
   rute('DELETE', '/api/bayar/:id', 'super', function (c) {
     var id = +c.params.id, n = D.bayar.length; D.bayar = D.bayar.filter(function (p) { return p.id !== id; });
@@ -953,7 +975,7 @@ function tileGo(k){if(k==='+makam')return formMakam();if(k==='+impor')return for
 
 // ---------- Bayar ----------
 VIEWS.bayar=(nomor)=>{
-  $('#main').innerHTML=`<div style="max-width:620px;margin:0 auto">
+  $('#main').innerHTML=`<div style="max-width:620px;margin:0 auto"><div id="keranjang"></div>
   <div class="card cari"><h2>Cari makam</h2>
     <form id="fCari" class="row"><div><input id="qNomor" placeholder="Nomor atau nama" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="search" required></div><button class="btn pri lg">${ic('search')} Cari</button></form>
     <div class="hint">Ketik <b>nomor</b> (125, 01A, A-12) atau <b>nama</b> almarhum/ahli waris (mis. "siti aminah"). Huruf besar/kecil tidak berpengaruh.</div>
@@ -964,6 +986,7 @@ VIEWS.bayar=(nomor)=>{
     clearTimeout(t);const v=e.target.value.trim();
     if((v.match(/[a-z]/gi)||[]).length>=3)t=setTimeout(()=>cariNama(v,true),350);
   };
+  renderKeranjang();
   if(nomor){$('#qNomor').value=nomor;cariNomor(nomor)}else $('#qNomor').focus();
 };
 const nkey=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
@@ -1016,7 +1039,8 @@ async function cariNomor(teks){
 }
 let QRIS_CACHE=null;
 function tampilTagihan(m){
-  const box=$('#hasil');
+  const box=$('#hasil');box.dataset.makam=m.id;
+  const diDaftar=KERANJANG.find(x=>x.m.id===m.id);
   const old=m.tunggakan;
   let status;
   const lunasS=Math.max(m.tahun_aktif,m.lunas_sampai||0);
@@ -1040,6 +1064,7 @@ function tampilTagihan(m){
     ${isSuper()?`<p style="margin:12px 0 0"><button class="btn sm ghost" onclick="formMakam(${m.id})">Ubah data makam</button></p>`:''}
   </div>
   ${m.status_warga!=='gratis'?`<div class="card"><h2>Pembayaran</h2>
+    ${diDaftar?`<div class="alert warn">Makam ini sudah ada di daftar bayar (${tahunList(diDaftar.tahun)}). Memasukkan lagi akan mengganti tahunnya.</div>`:''}
     ${m.belum.length?'':`<div class="alert ok">Sudah lunas sampai ${lunasS}. Bila keluarga ingin, bisa bayar di muka.</div>`}
     <div class="muted" style="font-size:13px">Centang tahun yang dibayar sekarang:</div>
     <div class="years" id="yrs">${m.belum.map(y=>`<label class="${y<m.tahun_aktif?'old':'cur'}"><input type="checkbox" value="${y}" checked> ${y}${y<m.tahun_aktif?' <small>(tunggakan)</small>':''}</label>`).join('')}${tahunDiMuka(m).map(y=>`<label><input type="checkbox" value="${y}"> ${y} <small>(di muka)</small></label>`).join('')}</div>
@@ -1047,17 +1072,34 @@ function tampilTagihan(m){
       <div><label>Nama penyetor</label><input id="penyetor" value="${esc(m.ahli_waris||'')}"></div>
       <div><label>Catatan (opsional)</label><input id="catatan"></div>
     </div>
+    <div id="bayarTambah" class="${KERANJANG.length?'':'hide'}" style="margin-top:14px">
+      <div class="row" style="align-items:center"><div><div class="muted" style="font-size:13px">Subtotal makam ini</div><div class="total" id="totK"></div></div>
+      <button class="btn or lg" id="btnMasuk">${ic('add')} Masukkan ke daftar bayar</button></div>
+      <div class="hint">Penyetor, metode Cash/QRIS dan konfirmasi diisi sekali di daftar bayar (atas).</div></div>
+    <div id="bayarSatu" class="${KERANJANG.length?'hide':''}">
     <div style="margin:14px 0 8px" class="muted">Metode pembayaran</div>
     <div class="metode" id="metode"><button type="button" data-m="cash">${ic('cash')}Cash</button><button type="button" data-m="qris" class="q">${ic('qr')}QRIS masjid</button></div>
     <div id="qrisBox" class="qris hide"></div>
     <div class="row" style="margin-top:16px;align-items:center">
       <div><div class="muted" style="font-size:13px">Total dibayar</div><div class="total" id="tot"></div></div>
       <button class="btn or lg" id="btnBayar">${ic('check')} Konfirmasi diterima</button>
+    </div>
+    <p style="margin:12px 0 0"><button type="button" class="btn ghost block" id="btnBanyak">${ic('add')} Bayar beberapa makam sekaligus (1 pembayar)</button></p>
+    <div class="hint">Untuk ahli waris yang membayar lebih dari satu makam: kumpulkan dulu di daftar, bayar sekali, kwitansi tetap terpisah per makam.</div>
     </div></div>`:`<div class="card"><div class="alert ok">Iuran makam ini digratiskan. Tidak ada tagihan.</div></div>`}
   ${riwayatMakamHTML(m)}`;
   if(m.status_warga==='gratis')return;
   let metode=null;
-  const hitung=()=>{const n=document.querySelectorAll('#yrs input:checked').length;$('#tot').textContent=rp(n*m.tarif);$('#btnBayar').disabled=!n||!metode};
+  const hitung=()=>{const n=document.querySelectorAll('#yrs input:checked').length;$('#tot').textContent=rp(n*m.tarif);$('#totK').textContent=rp(n*m.tarif);$('#btnBayar').disabled=!n||!metode;$('#btnMasuk').disabled=!n};
+  const masuk=()=>{
+    const tahun=[...document.querySelectorAll('#yrs input:checked')].map(i=>+i.value);
+    if(!tahun.length)return toast('Centang minimal satu tahun');
+    if(!KERANJANG.length&&$('#penyetor').value.trim())KERANJANG_PENYETOR=$('#penyetor').value.trim();
+    KERANJANG=KERANJANG.filter(x=>x.m.id!==m.id).concat([{m:{id:m.id,nomor:m.nomor,nama:m.nama,tarif:m.tarif,ahli_waris:m.ahli_waris},tahun}]);
+    $('#hasil').innerHTML='';$('#qNomor').value='';renderKeranjang();window.scrollTo({top:0,behavior:'smooth'});
+    toast(`Makam ${m.nomor} masuk daftar. Cari makam berikutnya.`);$('#qNomor').focus();
+  };
+  $('#btnMasuk').onclick=masuk;$('#btnBanyak').onclick=masuk;
   $('#yrs').onchange=hitung;
   $('#metode').onclick=async e=>{
     const b=e.target.closest('button');if(!b)return;metode=b.dataset.m;
@@ -1085,6 +1127,63 @@ function tampilTagihan(m){
     }catch(err){toast(err.message);$('#btnBayar').disabled=false}
   };
 }
+// ---------- Bayar beberapa makam sekaligus (satu pembayar, kwitansi tetap per makam) ----------
+let KERANJANG=[],KERANJANG_PENYETOR='';
+function renderKeranjang(){
+  const box=$('#keranjang');if(!box)return;
+  if(!KERANJANG.length){box.innerHTML='';return}
+  const sub=x=>x.tahun.length*x.m.tarif,total=KERANJANG.reduce((a,x)=>a+sub(x),0);
+  box.innerHTML=`<div class="card" style="border:2px solid var(--or,#E8833A)"><h2>Daftar bayar · ${KERANJANG.length} makam</h2>
+    <div class="list">${KERANJANG.map((x,i)=>`<div class="it"><div class="badge">${esc(x.m.nomor)}</div><div style="flex:1;min-width:0"><b>${esc(x.m.nama)}</b><div class="muted" style="font-size:12px">Iuran ${tahunList(x.tahun)}</div></div><b style="white-space:nowrap">${rp(sub(x))}</b><button type="button" class="btn sm ghost" data-hapus="${i}" aria-label="Hapus dari daftar">✕</button></div>`).join('')}</div>
+    <div class="hint" style="margin:8px 0">Tambah makam lain: cari nomor/nama di bawah, lalu tekan "Masukkan ke daftar bayar". Setiap makam mendapat kwitansi sendiri.</div>
+    <div class="formgrid"><div><label>Nama penyetor</label><input id="kPenyetor" value="${esc(KERANJANG_PENYETOR||KERANJANG[0].m.ahli_waris||'')}"></div><div><label>Catatan (opsional)</label><input id="kCatatan"></div></div>
+    <div style="margin:14px 0 8px" class="muted">Metode pembayaran</div>
+    <div class="metode" id="kMetode"><button type="button" data-m="cash">${ic('cash')}Cash</button><button type="button" data-m="qris" class="q">${ic('qr')}QRIS masjid</button></div>
+    <div id="kQris" class="qris hide"></div>
+    <div class="row" style="margin-top:16px;align-items:center">
+      <div><div class="muted" style="font-size:13px">Total dibayar</div><div class="total">${rp(total)}</div></div>
+      <button class="btn or lg" id="kBayar" disabled>${ic('check')} Konfirmasi diterima</button></div>
+    <p style="margin:10px 0 0"><button type="button" class="btn sm ghost" id="kKosong">Kosongkan daftar</button></p></div>`;
+  let metode=null;
+  $('#kPenyetor').oninput=e=>{KERANJANG_PENYETOR=e.target.value};
+  box.querySelectorAll('[data-hapus]').forEach(b=>b.onclick=()=>{KERANJANG.splice(+b.dataset.hapus,1);renderKeranjang();tampilUlangHasil()});
+  $('#kKosong').onclick=()=>{if(!confirm('Kosongkan daftar bayar?'))return;KERANJANG=[];KERANJANG_PENYETOR='';renderKeranjang();tampilUlangHasil()};
+  $('#kMetode').onclick=async e=>{
+    const b=e.target.closest('button');if(!b)return;metode=b.dataset.m;
+    box.querySelectorAll('#kMetode button').forEach(x=>x.classList.toggle('on',x===b));
+    const q=$('#kQris');q.classList.toggle('hide',metode!=='qris');$('#kBayar').disabled=false;
+    if(metode==='qris'){
+      if(!S.ada_qris){q.innerHTML='<div class="alert warn">Gambar QRIS masjid belum diunggah. Minta super admin mengunggahnya di Pengaturan.</div>';$('#kBayar').disabled=true;return}
+      q.innerHTML='<div class="muted">Memuat QRIS…</div>';
+      try{QRIS_CACHE=QRIS_CACHE||await api('/api/qris');q.innerHTML=`<div class="qn">QRIS ${esc(QRIS_CACHE.nama)}</div><img src="${QRIS_CACHE.img}" alt="QRIS"><div class="hint">Minta pembayar scan, masukkan nominal <b>${rp(total)}</b> (sekali transfer untuk semua makam), lalu tunjukkan layar "berhasil".</div>`}
+      catch(err){q.innerHTML=`<div class="alert bad">${esc(err.message)}</div>`}
+    }
+  };
+  $('#kBayar').onclick=async()=>{
+    const daftar=KERANJANG.map(x=>`• Makam ${x.m.nomor} · ${tahunList(x.tahun)} · ${rp(sub(x))}`).join('\n');
+    const pesan=metode==='qris'?`Sudah dicek di HP pembayar bahwa transfer QRIS ${rp(total)} BERHASIL?\n\n${daftar}`:`Uang cash ${rp(total)} sudah diterima?\n\n${daftar}`;
+    if(!confirm(pesan+`\n\nAkan dibuat ${KERANJANG.length} kwitansi terpisah.`))return;
+    $('#kBayar').disabled=true;
+    try{
+      const r=await api('/api/bayar/banyak',{method:'POST',body:{items:KERANJANG.map(x=>({makam_id:x.m.id,tahun:x.tahun})),metode,penyetor:$('#kPenyetor').value,catatan:$('#kCatatan').value}});
+      KERANJANG=[];KERANJANG_PENYETOR='';renderKeranjang();$('#hasil').innerHTML='';$('#qNomor').value='';
+      showBuktiBanyak(r);
+    }catch(err){toast(err.message);$('#kBayar').disabled=false}
+  };
+}
+// Setelah daftar berubah, tampilkan ulang makam yang sedang dibuka agar tombolnya sesuai
+function tampilUlangHasil(){const h=$('#hasil'),id=h&&h.innerHTML.trim()&&h.dataset.makam;if(id)pilihMakam(+id)}
+function showBuktiBanyak(r){
+  const L=r.kwitansi;
+  openModal(`<div class="mhead noprint"><h2 style="color:var(--g1)">Bukti pembayaran</h2><button class="btn sm ghost" onclick="closeModal()">Tutup</button></div>
+  <div class="receipt"><div class="top">${S.mode_latihan?'<div style="background:#C2410C;color:#fff;font-weight:800;letter-spacing:.08em;border-radius:8px;padding:4px;margin-bottom:8px">LATIHAN – TIDAK SAH</div>':''}<div style="font-size:13px">Pembayaran diterima · ${L.length} makam</div><div class="amt">${rp(r.total)}</div><div style="font-size:12px;opacity:.9">${r.metode==='qris'?'QRIS masjid':'Cash'} · ${esc(L[0].penyetor||'-')}</div></div><div class="bar"></div>
+  <div class="body"><div class="muted" style="font-size:13px;text-align:center;margin-bottom:6px">Ketuk salah satu untuk melihat, menyimpan, atau mengirim kwitansinya</div>
+  <div class="list">${L.map((k,i)=>`<div class="it" data-i="${i}"><div class="badge">${esc(k.makam.nomor)}</div><div style="flex:1;min-width:0"><b>${esc(k.makam.nama)}</b><div class="muted" style="font-size:12px">${esc(k.no_kwitansi)} · iuran ${rentangTahun(k.tahun)}</div></div><b style="white-space:nowrap">${rp(k.total)}</b></div>`).join('')}</div></div></div>
+  <div class="kwbtn noprint"><button class="btn" id="kbWa">${ic('wa')} WhatsApp</button><button class="btn or" onclick="closeModal()">Selesai</button></div>
+  <div id="kwExtra" class="noprint"></div>`,'kw');
+  document.querySelectorAll('#modalBody [data-i]').forEach(el=>el.onclick=()=>showBukti(L[+el.dataset.i],()=>showBuktiBanyak(r)));
+  $('#kbWa').onclick=()=>formWa(L);
+}
 function tahunDiMuka(m){
   const out=[],sudah=new Set(m.di_muka||[]);
   for(let y=m.tahun_aktif+1;y<=m.tahun_aktif+(INFO.maks_di_muka||10)&&out.length<3;y++)if(!sudah.has(y))out.push(y);
@@ -1099,9 +1198,10 @@ function riwayatMakamHTML(m){
 
 // ---------- Bukti kwitansi ----------
 async function lihatKwitansi(no){try{showBukti(await api('/api/kwitansi/'+encodeURIComponent(no)))}catch(e){toast(e.message)}}
-function showBukti(k){
-  const m=k.makam,s=k.settings;
-  openModal(`<div class="mhead noprint"><h2 style="color:var(--g1)">Bukti kwitansi</h2><button class="btn sm ghost" onclick="closeModal()">Tutup</button></div>
+let BUKTI_KEMBALI=null;
+function showBukti(k,kembali){
+  const m=k.makam,s=k.settings;BUKTI_KEMBALI=kembali||null;
+  openModal(`<div class="mhead noprint"><h2 style="color:var(--g1)">Bukti kwitansi</h2><div style="display:flex;gap:6px">${kembali?'<button class="btn sm ghost" onclick="BUKTI_KEMBALI()">‹ Semua kwitansi</button>':''}<button class="btn sm ghost" onclick="closeModal()">Tutup</button></div></div>
   <div class="receipt" id="receipt">
     <div class="top">${S.mode_latihan?'<div style="background:#C2410C;color:#fff;font-weight:800;letter-spacing:.08em;border-radius:8px;padding:4px;margin-bottom:8px">LATIHAN – TIDAK SAH</div>':''}<img src="data:image/jpeg;base64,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" alt=""><div style="font-size:13px">Pembayaran diterima</div><div class="amt">${rp(k.total)}</div><div style="font-size:12px;opacity:.9">${tglID(k.tanggal)}${jamTxt(k.jam)?' · '+jamTxt(k.jam)+' WIB':''}</div></div>
     <div class="bar"></div>
@@ -1150,8 +1250,16 @@ function pesanWa(k){
     `Untuk iuran: ${rentangTahun(k.tahun)}`,`Jumlah: *${rp(k.total)}* (${k.metode==='qris'?'QRIS':'Cash'})`,`Tanggal: ${tglID(k.tanggal)}`,lunas?'\n'+lunas:null,
     k.tautan?`\nBukti pembayaran:\n${location.origin+k.tautan}`:null,`\nJazakumullahu khairan.\n${k.settings.nama_lokasi}`].filter(x=>x!==null).join('\n');
 }
-function formWa(k){
-  const m=k.makam;
+function pesanWaBanyak(L){
+  const total=L.reduce((a,k)=>a+k.total,0);
+  return [S.mode_latihan?'*LATIHAN – TIDAK SAH*\n':null,
+    `Assalamu'alaikum. Terima kasih, pembayaran iuran ${L.length} makam berikut sudah kami terima:`,
+    ...L.map((k,i)=>`\n${i+1}. Makam *${k.makam.nomor}* – ${k.makam.nama+binBinti(k.makam)}\n    Iuran ${rentangTahun(k.tahun)}: ${rp(k.total)}\n    No. kwitansi: ${k.no_kwitansi}${k.tautan?`\n    Bukti: ${location.origin+k.tautan}`:''}`),
+    `\nTotal: *${rp(total)}* (${L[0].metode==='qris'?'QRIS':'Cash'})`,`Tanggal: ${tglID(L[0].tanggal)}`,
+    `\nJazakumullahu khairan.\n${L[0].settings.nama_lokasi}`].filter(x=>x!==null).join('\n');
+}
+function formWa(kk){
+  const L=Array.isArray(kk)?kk:[kk],k=L[0],m=L.find(x=>x.makam.telp)?.makam||k.makam;
   $('#kwExtra').innerHTML=`<div class="card" style="margin:12px 0 0"><form id="fWa"><label>Nomor WhatsApp pembayar</label><input name="telp" value="${esc(m.telp||'')}" placeholder="0812 3456 7890" required inputmode="tel" autocomplete="off">
     <p style="margin:10px 0 0"><button class="btn pri block">${ic('wa')} Buka WhatsApp</button></p>
     <div class="hint">WhatsApp di HP ini akan terbuka dengan pesan bukti yang sudah terisi, lalu tekan <b>Kirim</b> di WhatsApp.${m.telp?'':' Nomor ini juga disimpan ke data makam.'}</div></form></div>`;
@@ -1159,9 +1267,10 @@ function formWa(k){
   f.onsubmit=e=>{e.preventDefault();
     const wa=normWa(f.telp.value);if(!wa){toast('Nomor WhatsApp tidak valid. Contoh: 0812 3456 7890');return}
     // Buka WhatsApp langsung (masih dalam ketukan tombol, agar tidak diblokir browser), simpan nomor di belakang layar.
-    const w=window.open('https://wa.me/'+wa+'?text='+encodeURIComponent(pesanWa(k)),'_blank');
-    if(!w)location.href='https://wa.me/'+wa+'?text='+encodeURIComponent(pesanWa(k));
-    api(`/api/kwitansi/${encodeURIComponent(k.no_kwitansi)}/wa`,{method:'POST',body:{telp:f.telp.value}}).then(()=>{if(!m.telp)m.telp='0'+wa.slice(2)}).catch(()=>{});
+    const teks=L.length>1?pesanWaBanyak(L):pesanWa(k);
+    const w=window.open('https://wa.me/'+wa+'?text='+encodeURIComponent(teks),'_blank');
+    if(!w)location.href='https://wa.me/'+wa+'?text='+encodeURIComponent(teks);
+    for(const x of L)api(`/api/kwitansi/${encodeURIComponent(x.no_kwitansi)}/wa`,{method:'POST',body:{telp:f.telp.value}}).then(()=>{if(!x.makam.telp)x.makam.telp='0'+wa.slice(2)}).catch(()=>{});
   };
 }
 function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src})}
